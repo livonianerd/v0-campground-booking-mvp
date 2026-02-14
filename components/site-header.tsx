@@ -25,6 +25,12 @@ export function SiteHeader() {
           >
             Campsite Map
           </Link>
+          <Link
+            href="/admin"
+            className="text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+          >
+            Admin
+          </Link>
           <Link href="/map">
             <Button>Book a Site</Button>
           </Link>
@@ -53,6 +59,13 @@ export function SiteHeader() {
               onClick={() => setMobileOpen(false)}
             >
               Campsite Map
+            </Link>
+            <Link
+              href="/admin"
+              className="text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+              onClick={() => setMobileOpen(false)}
+            >
+              Admin
             </Link>
             <Link href="/map" onClick={() => setMobileOpen(false)}>
               <Button className="w-full">Book a Site</Button>

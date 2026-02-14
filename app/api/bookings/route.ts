@@ -68,6 +68,14 @@ export async function POST(request: NextRequest) {
 
     const reservationId = generateReservationId()
 
+    // Map pricing output to the DB schema shape
+    const nightlyBreakdown = pricing.nights.map((n) => ({
+      date: n.date,
+      baseRate: n.baseRateCents,
+      modifier: n.modifier,
+      finalRate: n.finalRateCents,
+    }))
+
     const reservation = await createReservation({
       id: reservationId,
       campgroundId: DEFAULT_CG,
@@ -79,7 +87,7 @@ export async function POST(request: NextRequest) {
       checkOut,
       status: "confirmed",
       totalPriceCents: pricing.totalCents,
-      nightlyBreakdown: pricing.nights,
+      nightlyBreakdown,
       paymentStatus: paymentResult.success ? "paid" : "failed",
       paymentRef: paymentResult.transactionId || null,
     })
