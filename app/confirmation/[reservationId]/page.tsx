@@ -6,8 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
-import { getReservation } from "@/lib/reservations"
-import { getCampsite } from "@/lib/data"
+import { getReservationById, getSiteById } from "@/lib/db/queries"
 import { formatCurrency } from "@/lib/pricing"
 import { format, parseISO, differenceInDays } from "date-fns"
 import { CheckCircle2, MapPin, Calendar, User, Mail, Phone, ArrowRight } from "lucide-react"
@@ -30,13 +29,13 @@ export default async function ConfirmationPage({
   params: Promise<{ reservationId: string }>
 }) {
   const { reservationId } = await params
-  const reservation = getReservation(reservationId)
+  const reservation = await getReservationById(reservationId)
 
   if (!reservation) {
     notFound()
   }
 
-  const site = getCampsite(reservation.siteId)
+  const site = await getSiteById(reservation.siteId)
   const checkInDate = parseISO(reservation.checkIn)
   const checkOutDate = parseISO(reservation.checkOut)
   const nights = differenceInDays(checkOutDate, checkInDate)
@@ -144,7 +143,7 @@ export default async function ConfirmationPage({
               <Separator />
 
               {/* Pricing */}
-              {reservation.nightlyBreakdown.length > 0 && (
+              {reservation.nightlyBreakdown && reservation.nightlyBreakdown.length > 0 && (
                 <>
                   <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     Nightly Breakdown
@@ -176,7 +175,7 @@ export default async function ConfirmationPage({
                   Total Paid
                 </span>
                 <span className="font-display text-2xl font-bold text-primary">
-                  {formatCurrency(reservation.totalPrice)}
+                  {formatCurrency(reservation.totalPriceCents)}
                 </span>
               </div>
             </CardContent>

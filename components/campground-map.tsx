@@ -2,9 +2,8 @@
 
 import { useState, useMemo } from "react"
 import Link from "next/link"
-import { campsites, LOOPS } from "@/lib/data"
-import { isSiteAvailable } from "@/lib/reservations"
-import type { SiteType, ParkingType, Campsite } from "@/lib/types"
+import useSWR from "swr"
+import type { Site } from "@/lib/db/schema"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -24,12 +23,20 @@ import {
   CalendarIcon,
   Filter,
   X,
+  Loader2,
 } from "lucide-react"
 import { Calendar } from "@/components/ui/calendar"
 import { format, addDays } from "date-fns"
 import type { DateRange } from "react-day-picker"
 
-function SiteTypeIcon({ type }: { type: SiteType }) {
+type SiteType = "rustic" | "30amp" | "50amp"
+type ParkingType = "back-in" | "pull-through"
+
+const LOOPS = ["Pine Loop", "Oak Loop", "Cedar Loop", "Birch Loop"]
+
+const fetcher = (url: string) => fetch(url).then((r) => r.json())
+
+function SiteTypeIcon({ type }: { type: string }) {
   switch (type) {
     case "rustic":
       return <Tent className="h-3.5 w-3.5" />
@@ -37,10 +44,12 @@ function SiteTypeIcon({ type }: { type: SiteType }) {
       return <Zap className="h-3.5 w-3.5" />
     case "50amp":
       return <Droplets className="h-3.5 w-3.5" />
+    default:
+      return null
   }
 }
 
-function siteTypeLabel(type: SiteType) {
+function siteTypeLabel(type: string) {
   switch (type) {
     case "rustic":
       return "Rustic"
@@ -48,10 +57,12 @@ function siteTypeLabel(type: SiteType) {
       return "30 Amp"
     case "50amp":
       return "50 Amp"
+    default:
+      return type
   }
 }
 
-function siteTypeColor(type: SiteType) {
+function siteTypeColor(type: string) {
   switch (type) {
     case "rustic":
       return "bg-chart-3/20 text-foreground border-chart-3/40"
@@ -59,11 +70,13 @@ function siteTypeColor(type: SiteType) {
       return "bg-chart-1/20 text-foreground border-chart-1/40"
     case "50amp":
       return "bg-primary/20 text-foreground border-primary/40"
+    default:
+      return ""
   }
 }
 
 interface SiteTileProps {
-  site: Campsite
+  site: Site
   available: boolean
   selected: boolean
   onClick: () => void
@@ -114,36 +127,40 @@ export function CampgroundMap() {
     from: addDays(new Date(), 7),
     to: addDays(new Date(), 10),
   })
-  const [selectedSite, setSelectedSite] = useState<Campsite | null>(null)
+  const [selectedSite, setSelectedSite] = useState<Site | null>(null)
   const [filterTypes, setFilterTypes] = useState<SiteType[]>([])
   const [filterParking, setFilterParking] = useState<ParkingType[]>([])
   const [filterWater, setFilterWater] = useState(false)
   const [filterSewer, setFilterSewer] = useState(false)
   const [filtersOpen, setFiltersOpen] = useState(false)
 
+  // Build API URL with date params
+  const apiUrl = useMemo(() => {
+    const params = new URLSearchParams()
+    if (dateRange?.from && dateRange?.to) {
+      params.set("checkIn", format(dateRange.from, "yyyy-MM-dd"))
+      params.set("checkOut", format(dateRange.to, "yyyy-MM-dd"))
+    }
+    return `/api/availability?${params.toString()}`
+  }, [dateRange])
+
+  const { data, isLoading } = useSWR<{
+    sites: Site[]
+    availability?: Record<string, boolean>
+  }>(apiUrl, fetcher, { revalidateOnFocus: false })
+
+  const sites = data?.sites ?? []
+  const availability = data?.availability ?? {}
+
   const filteredSites = useMemo(() => {
-    return campsites.filter((site) => {
-      if (filterTypes.length > 0 && !filterTypes.includes(site.type)) return false
-      if (filterParking.length > 0 && !filterParking.includes(site.parking)) return false
+    return sites.filter((site) => {
+      if (filterTypes.length > 0 && !filterTypes.includes(site.type as SiteType)) return false
+      if (filterParking.length > 0 && !filterParking.includes(site.parking as ParkingType)) return false
       if (filterWater && site.water !== "pipe") return false
       if (filterSewer && site.sewer !== "hookup") return false
       return true
     })
-  }, [filterTypes, filterParking, filterWater, filterSewer])
-
-  const availability = useMemo(() => {
-    const map: Record<string, boolean> = {}
-    if (dateRange?.from && dateRange?.to) {
-      for (const site of campsites) {
-        map[site.id] = isSiteAvailable(site.id, dateRange.from, dateRange.to)
-      }
-    } else {
-      for (const site of campsites) {
-        map[site.id] = true
-      }
-    }
-    return map
-  }, [dateRange])
+  }, [sites, filterTypes, filterParking, filterWater, filterSewer])
 
   const toggleType = (type: SiteType) => {
     setFilterTypes((prev) =>
@@ -329,36 +346,45 @@ export function CampgroundMap() {
         </div>
       </div>
 
-      {/* Map Grid by Loop */}
-      <div className="flex flex-col gap-6">
-        {LOOPS.map((loop) => {
-          const loopSites = filteredSites.filter((s) => s.loop === loop)
-          if (loopSites.length === 0) return null
+      {/* Loading state */}
+      {isLoading && (
+        <div className="flex items-center justify-center py-12">
+          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+        </div>
+      )}
 
-          return (
-            <Card key={loop} className="border-border">
-              <CardHeader className="pb-3">
-                <CardTitle className="font-display text-base font-semibold text-foreground">
-                  {loop}
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 md:grid-cols-5 lg:grid-cols-5">
-                  {loopSites.map((site) => (
-                    <SiteTile
-                      key={site.id}
-                      site={site}
-                      available={availability[site.id] ?? true}
-                      selected={selectedSite?.id === site.id}
-                      onClick={() => setSelectedSite(site)}
-                    />
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
-          )
-        })}
-      </div>
+      {/* Map Grid by Loop */}
+      {!isLoading && (
+        <div className="flex flex-col gap-6">
+          {LOOPS.map((loop) => {
+            const loopSites = filteredSites.filter((s) => s.loop === loop)
+            if (loopSites.length === 0) return null
+
+            return (
+              <Card key={loop} className="border-border">
+                <CardHeader className="pb-3">
+                  <CardTitle className="font-display text-base font-semibold text-foreground">
+                    {loop}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 md:grid-cols-5 lg:grid-cols-5">
+                    {loopSites.map((site) => (
+                      <SiteTile
+                        key={site.id}
+                        site={site}
+                        available={availability[site.id] ?? true}
+                        selected={selectedSite?.id === site.id}
+                        onClick={() => setSelectedSite(site)}
+                      />
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+            )
+          })}
+        </div>
+      )}
 
       {/* Selected site detail panel */}
       {selectedSite && (

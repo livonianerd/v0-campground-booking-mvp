@@ -2,13 +2,13 @@ import { notFound } from "next/navigation"
 import { SiteHeader } from "@/components/site-header"
 import { SiteFooter } from "@/components/site-footer"
 import { SiteDetails } from "@/components/site-details"
-import { getCampsite } from "@/lib/data"
+import { getSiteById } from "@/lib/db/queries"
 import Link from "next/link"
 import { ChevronLeft } from "lucide-react"
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const site = getCampsite(id)
+  const site = await getSiteById(id)
   if (!site) return { title: "Site Not Found" }
   return {
     title: `${site.name} - Tall Pines Campground`,
@@ -25,7 +25,7 @@ export default async function SitePage({
 }) {
   const { id } = await params
   const { checkIn, checkOut } = await searchParams
-  const site = getCampsite(id)
+  const site = await getSiteById(id)
 
   if (!site) {
     notFound()

@@ -2,14 +2,13 @@
 
 import React from "react"
 
-import { useState, useMemo } from "react"
+import { useState } from "react"
 import { useRouter } from "next/navigation"
-import type { Campsite } from "@/lib/types"
-import { calculatePricing, formatCurrency } from "@/lib/pricing"
-import { isSiteAvailable } from "@/lib/reservations"
-import { createReservation, generateReservationId } from "@/lib/reservations"
+import useSWR from "swr"
+import type { Site } from "@/lib/db/schema"
+import { formatCurrency } from "@/lib/pricing"
+import type { PricingResult } from "@/lib/pricing"
 import {
-  processPayment,
   validateCardNumber,
   formatCardNumber,
 } from "@/lib/payments/mastercardMock"
@@ -29,8 +28,10 @@ import {
 } from "lucide-react"
 import { format, parseISO } from "date-fns"
 
+const fetcher = (url: string) => fetch(url).then((r) => r.json())
+
 interface CheckoutFormProps {
-  site: Campsite
+  site: Site
   checkIn: string
   checkOut: string
 }
@@ -40,15 +41,19 @@ export function CheckoutForm({ site, checkIn, checkOut }: CheckoutFormProps) {
   const checkInDate = parseISO(checkIn)
   const checkOutDate = parseISO(checkOut)
 
-  const pricing = useMemo(
-    () => calculatePricing(site, checkInDate, checkOutDate),
-    [site, checkIn, checkOut]
+  // Fetch pricing + availability from API
+  const { data, isLoading: pricingLoading } = useSWR<{
+    sites: Site[]
+    availability: Record<string, boolean>
+    pricing?: PricingResult
+  }>(
+    `/api/availability?siteId=${site.id}&checkIn=${checkIn}&checkOut=${checkOut}`,
+    fetcher,
+    { revalidateOnFocus: false }
   )
 
-  const available = useMemo(
-    () => isSiteAvailable(site.id, checkInDate, checkOutDate),
-    [site.id, checkIn, checkOut]
-  )
+  const pricing = data?.pricing ?? null
+  const available = data?.availability?.[site.id] ?? true
 
   // Guest info
   const [guestName, setGuestName] = useState("")
@@ -88,7 +93,8 @@ export function CheckoutForm({ site, checkIn, checkOut }: CheckoutFormProps) {
       expiryMonth.length > 0 &&
       expiryYear.length > 0 &&
       cvv.length >= 3 &&
-      !cardError
+      !cardError &&
+      pricing != null
     )
   }
 
@@ -100,44 +106,39 @@ export function CheckoutForm({ site, checkIn, checkOut }: CheckoutFormProps) {
     setError(null)
 
     try {
-      const paymentResult = await processPayment({
-        cardNumber,
-        expiryMonth,
-        expiryYear,
-        cvv,
-        amount: pricing.total,
-        simulateDecline,
+      const res = await fetch("/api/bookings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          siteId: site.id,
+          guestName,
+          guestEmail,
+          guestPhone,
+          checkIn,
+          checkOut,
+          cardNumber,
+          expiryDate: `${expiryMonth}/${expiryYear}`,
+          cvv,
+          simulateDecline,
+        }),
       })
 
-      if (!paymentResult.success) {
-        setError(paymentResult.error || "Payment failed. Please try again.")
+      const result = await res.json()
+
+      if (!res.ok) {
+        setError(result.error || "Booking failed. Please try again.")
         setProcessing(false)
         return
       }
 
-      // Create reservation
-      const reservationId = generateReservationId()
-      createReservation({
-        id: reservationId,
-        siteId: site.id,
-        guestName,
-        guestEmail,
-        guestPhone,
-        checkIn,
-        checkOut,
-        totalPrice: pricing.total,
-        nightlyBreakdown: pricing.nights,
-        status: "confirmed",
-      })
-
-      router.push(`/confirmation/${reservationId}`)
+      router.push(`/confirmation/${result.reservation.id}`)
     } catch {
       setError("An unexpected error occurred. Please try again.")
       setProcessing(false)
     }
   }
 
-  if (!available) {
+  if (!pricingLoading && !available) {
     return (
       <Card className="mx-auto max-w-xl border-destructive/30">
         <CardContent className="flex flex-col items-center gap-4 py-12 text-center">
@@ -330,18 +331,25 @@ export function CheckoutForm({ site, checkIn, checkOut }: CheckoutFormProps) {
             type="submit"
             size="lg"
             className="w-full gap-2 sm:w-auto"
-            disabled={!isFormValid() || processing}
+            disabled={!isFormValid() || processing || pricingLoading}
           >
             {processing ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
                 Processing Payment...
               </>
-            ) : (
+            ) : pricingLoading ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Loading...
+              </>
+            ) : pricing ? (
               <>
                 <Check className="h-4 w-4" />
-                Pay {formatCurrency(pricing.total)}
+                Pay {formatCurrency(pricing.totalCents)}
               </>
+            ) : (
+              "Loading..."
             )}
           </Button>
         </div>
@@ -377,65 +385,76 @@ export function CheckoutForm({ site, checkIn, checkOut }: CheckoutFormProps) {
                   {format(checkOutDate, "EEE, MMM d, yyyy")}
                 </span>
               </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">Nights</span>
-                <span className="font-medium text-foreground">
-                  {pricing.nights.length}
-                </span>
-              </div>
 
-              <Separator />
-
-              {/* Nightly rates compact */}
-              <div className="max-h-36 overflow-y-auto">
-                {pricing.nights.map((night) => (
-                  <div
-                    key={night.date}
-                    className="flex items-center justify-between py-0.5 text-xs"
-                  >
-                    <span className="text-muted-foreground">
-                      {format(parseISO(night.date), "MMM d")}
-                      {night.modifier !== "Weekday" && (
-                        <span className="ml-1 text-accent-foreground">
-                          ({night.modifier})
-                        </span>
-                      )}
-                    </span>
-                    <span className="text-foreground">
-                      {formatCurrency(night.finalRate)}
+              {pricing && (
+                <>
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-muted-foreground">Nights</span>
+                    <span className="font-medium text-foreground">
+                      {pricing.nights.length}
                     </span>
                   </div>
-                ))}
-              </div>
 
-              <Separator />
+                  <Separator />
 
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground">Subtotal</span>
-                <span className="text-foreground">
-                  {formatCurrency(pricing.subtotal)}
-                </span>
-              </div>
+                  {/* Nightly rates compact */}
+                  <div className="max-h-36 overflow-y-auto">
+                    {pricing.nights.map((night) => (
+                      <div
+                        key={night.date}
+                        className="flex items-center justify-between py-0.5 text-xs"
+                      >
+                        <span className="text-muted-foreground">
+                          {format(parseISO(night.date), "MMM d")}
+                          {night.modifier !== "Weekday" && (
+                            <span className="ml-1 text-accent-foreground">
+                              ({night.modifier})
+                            </span>
+                          )}
+                        </span>
+                        <span className="text-foreground">
+                          {formatCurrency(night.finalRateCents)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
 
-              {pricing.weeklyDiscount > 0 && (
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-primary">{"Weekly discount (10%)"}</span>
-                  <span className="text-primary">
-                    {"-"}{formatCurrency(pricing.weeklyDiscount)}
-                  </span>
-                </div>
+                  <Separator />
+
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-muted-foreground">Subtotal</span>
+                    <span className="text-foreground">
+                      {formatCurrency(pricing.subtotalCents)}
+                    </span>
+                  </div>
+
+                  {pricing.weeklyDiscountCents > 0 && (
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-primary">{"Weekly discount (10%)"}</span>
+                      <span className="text-primary">
+                        {"-"}{formatCurrency(pricing.weeklyDiscountCents)}
+                      </span>
+                    </div>
+                  )}
+
+                  <Separator />
+
+                  <div className="flex items-center justify-between">
+                    <span className="font-display text-lg font-bold text-foreground">
+                      Total
+                    </span>
+                    <span className="font-display text-2xl font-bold text-primary">
+                      {formatCurrency(pricing.totalCents)}
+                    </span>
+                  </div>
+                </>
               )}
 
-              <Separator />
-
-              <div className="flex items-center justify-between">
-                <span className="font-display text-lg font-bold text-foreground">
-                  Total
-                </span>
-                <span className="font-display text-2xl font-bold text-primary">
-                  {formatCurrency(pricing.total)}
-                </span>
-              </div>
+              {pricingLoading && (
+                <div className="flex items-center justify-center py-4">
+                  <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                </div>
+              )}
             </CardContent>
           </Card>
         </div>

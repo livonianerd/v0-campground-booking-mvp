@@ -1,10 +1,11 @@
 "use client"
 
-import { useState, useMemo, useEffect } from "react"
+import { useState, useMemo } from "react"
 import { useRouter } from "next/navigation"
-import type { Campsite } from "@/lib/types"
-import { calculatePricing, formatCurrency } from "@/lib/pricing"
-import { isSiteAvailable } from "@/lib/reservations"
+import useSWR from "swr"
+import type { Site } from "@/lib/db/schema"
+import { formatCurrency } from "@/lib/pricing"
+import type { PricingResult } from "@/lib/pricing"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -26,11 +27,14 @@ import {
   Check,
   X,
   AlertTriangle,
+  Loader2,
 } from "lucide-react"
 import { format, parseISO, addDays } from "date-fns"
 import type { DateRange } from "react-day-picker"
 
-function getRuleExplanation(site: Campsite): string[] {
+const fetcher = (url: string) => fetch(url).then((r) => r.json())
+
+function getRuleExplanation(site: Site): string[] {
   const rules: string[] = []
   if (site.type === "rustic") {
     rules.push("Rustic sites include a standard electrical outlet and are back-in only.")
@@ -53,7 +57,7 @@ function getRuleExplanation(site: Campsite): string[] {
 }
 
 interface SiteDetailsProps {
-  site: Campsite
+  site: Site
   initialCheckIn?: string
   initialCheckOut?: string
 }
@@ -67,15 +71,25 @@ export function SiteDetails({ site, initialCheckIn, initialCheckOut }: SiteDetai
     return { from: addDays(new Date(), 7), to: addDays(new Date(), 10) }
   })
 
-  const available = useMemo(() => {
-    if (!dateRange?.from || !dateRange?.to) return true
-    return isSiteAvailable(site.id, dateRange.from, dateRange.to)
+  // Fetch availability + pricing from API
+  const apiUrl = useMemo(() => {
+    if (!dateRange?.from || !dateRange?.to) return null
+    const params = new URLSearchParams({
+      siteId: site.id,
+      checkIn: format(dateRange.from, "yyyy-MM-dd"),
+      checkOut: format(dateRange.to, "yyyy-MM-dd"),
+    })
+    return `/api/availability?${params.toString()}`
   }, [site.id, dateRange])
 
-  const pricing = useMemo(() => {
-    if (!dateRange?.from || !dateRange?.to) return null
-    return calculatePricing(site, dateRange.from, dateRange.to)
-  }, [site, dateRange])
+  const { data, isLoading } = useSWR<{
+    sites: Site[]
+    availability: Record<string, boolean>
+    pricing?: PricingResult
+  }>(apiUrl, fetcher, { revalidateOnFocus: false })
+
+  const available = data?.availability?.[site.id] ?? true
+  const pricing = data?.pricing ?? null
 
   const rules = getRuleExplanation(site)
 
@@ -233,8 +247,15 @@ export function SiteDetails({ site, initialCheckIn, initialCheckOut }: SiteDetai
               </Popover>
             </div>
 
+            {/* Loading */}
+            {isLoading && dateRange?.from && dateRange?.to && (
+              <div className="flex items-center justify-center py-4">
+                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+              </div>
+            )}
+
             {/* Availability status */}
-            {dateRange?.from && dateRange?.to && (
+            {!isLoading && dateRange?.from && dateRange?.to && (
               <div
                 className={`flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium ${
                   available
@@ -268,7 +289,7 @@ export function SiteDetails({ site, initialCheckIn, initialCheckOut }: SiteDetai
             )}
 
             {/* Pricing breakdown */}
-            {pricing && available && (
+            {pricing && available && !isLoading && (
               <div className="flex flex-col gap-2">
                 <Separator />
                 <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -291,7 +312,7 @@ export function SiteDetails({ site, initialCheckIn, initialCheckOut }: SiteDetai
                         )}
                       </div>
                       <span className="font-medium text-foreground">
-                        {formatCurrency(night.finalRate)}
+                        {formatCurrency(night.finalRateCents)}
                       </span>
                     </div>
                   ))}
@@ -301,16 +322,16 @@ export function SiteDetails({ site, initialCheckIn, initialCheckOut }: SiteDetai
 
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-muted-foreground">Subtotal</span>
-                  <span className="text-foreground">{formatCurrency(pricing.subtotal)}</span>
+                  <span className="text-foreground">{formatCurrency(pricing.subtotalCents)}</span>
                 </div>
 
-                {pricing.weeklyDiscount > 0 && (
+                {pricing.weeklyDiscountCents > 0 && (
                   <div className="flex items-center justify-between text-sm">
                     <span className="text-primary">
                       {"Weekly discount (10%)"}
                     </span>
                     <span className="text-primary">
-                      {"-"}{formatCurrency(pricing.weeklyDiscount)}
+                      {"-"}{formatCurrency(pricing.weeklyDiscountCents)}
                     </span>
                   </div>
                 )}
@@ -322,7 +343,7 @@ export function SiteDetails({ site, initialCheckIn, initialCheckOut }: SiteDetai
                     Total
                   </span>
                   <span className="font-display text-2xl font-bold text-primary">
-                    {formatCurrency(pricing.total)}
+                    {formatCurrency(pricing.totalCents)}
                   </span>
                 </div>
               </div>
@@ -331,16 +352,18 @@ export function SiteDetails({ site, initialCheckIn, initialCheckOut }: SiteDetai
             <Button
               size="lg"
               className="mt-2 w-full"
-              disabled={!available || !dateRange?.from || !dateRange?.to || (pricing ? !pricing.minimumStayMet : false)}
+              disabled={!available || !dateRange?.from || !dateRange?.to || isLoading || (pricing ? !pricing.minimumStayMet : false)}
               onClick={handleBook}
             >
-              {!available
-                ? "Unavailable"
-                : !dateRange?.from || !dateRange?.to
-                  ? "Select Dates"
-                  : pricing && !pricing.minimumStayMet
-                    ? `Min. ${pricing.minimumStayRequired} Nights Required`
-                    : "Continue to Checkout"}
+              {isLoading
+                ? "Loading..."
+                : !available
+                  ? "Unavailable"
+                  : !dateRange?.from || !dateRange?.to
+                    ? "Select Dates"
+                    : pricing && !pricing.minimumStayMet
+                      ? `Min. ${pricing.minimumStayRequired} Nights Required`
+                      : "Continue to Checkout"}
             </Button>
           </CardContent>
         </Card>

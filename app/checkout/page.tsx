@@ -2,7 +2,7 @@ import { redirect } from "next/navigation"
 import { SiteHeader } from "@/components/site-header"
 import { SiteFooter } from "@/components/site-footer"
 import { CheckoutForm } from "@/components/checkout-form"
-import { getCampsite } from "@/lib/data"
+import { getSiteById } from "@/lib/db/queries"
 import Link from "next/link"
 import { ChevronLeft } from "lucide-react"
 
@@ -22,7 +22,7 @@ export default async function CheckoutPage({
     redirect("/map")
   }
 
-  const site = getCampsite(siteId)
+  const site = await getSiteById(siteId)
   if (!site) {
     redirect("/map")
   }

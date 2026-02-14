@@ -135,7 +135,7 @@ ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO campground_members (campground_id, user_id, role) VALUES
   ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000099', 'super_admin')
-ON CONFLICT ON CONSTRAINT campground_member_unique DO NOTHING;
+ON CONFLICT (campground_id, user_id) DO NOTHING;
 
 -- Pricing rules (amounts in cents)
 INSERT INTO pricing_rules (campground_id, base_rates, weekend_multiplier, holiday_multiplier, weekly_discount_threshold, weekly_discount_rate, holiday_min_stay, pull_through_premium) VALUES
