@@ -2,7 +2,8 @@ import { redirect } from "next/navigation"
 import { SiteHeader } from "@/components/site-header"
 import { SiteFooter } from "@/components/site-footer"
 import { CheckoutForm } from "@/components/checkout-form"
-import { getCampsite } from "@/lib/data"
+import { getCampsite } from "@/lib/actions/campsites"
+import { toCampsiteType } from "@/lib/campsite-helpers"
 import Link from "next/link"
 import { ChevronLeft } from "lucide-react"
 
@@ -22,10 +23,11 @@ export default async function CheckoutPage({
     redirect("/map")
   }
 
-  const site = getCampsite(siteId)
-  if (!site) {
+  const dbSite = await getCampsite(siteId)
+  if (!dbSite) {
     redirect("/map")
   }
+  const site = toCampsiteType(dbSite)
 
   return (
     <div className="flex min-h-screen flex-col">

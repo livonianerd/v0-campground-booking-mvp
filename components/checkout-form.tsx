@@ -2,12 +2,12 @@
 
 import React from "react"
 
-import { useState, useMemo } from "react"
+import { useState, useMemo, useEffect } from "react"
 import { useRouter } from "next/navigation"
 import type { Campsite } from "@/lib/types"
 import { calculatePricing, formatCurrency } from "@/lib/pricing"
-import { isSiteAvailable } from "@/lib/reservations"
-import { createReservation, generateReservationId } from "@/lib/reservations"
+import { isSiteAvailable, createReservation } from "@/lib/actions/reservations"
+import { generateReservationId } from "@/lib/reservation-helpers"
 import {
   processPayment,
   validateCardNumber,
@@ -45,10 +45,17 @@ export function CheckoutForm({ site, checkIn, checkOut }: CheckoutFormProps) {
     [site, checkIn, checkOut]
   )
 
-  const available = useMemo(
-    () => isSiteAvailable(site.id, checkInDate, checkOutDate),
-    [site.id, checkIn, checkOut]
-  )
+  const [available, setAvailable] = useState<boolean | null>(null)
+  const [checkingAvailability, setCheckingAvailability] = useState(true)
+
+  useEffect(() => {
+    async function checkAvailability() {
+      const isAvailable = await isSiteAvailable(site.id, checkInDate, checkOutDate)
+      setAvailable(isAvailable)
+      setCheckingAvailability(false)
+    }
+    checkAvailability()
+  }, [site.id, checkIn, checkOut])
 
   // Guest info
   const [guestName, setGuestName] = useState("")
@@ -117,7 +124,7 @@ export function CheckoutForm({ site, checkIn, checkOut }: CheckoutFormProps) {
 
       // Create reservation
       const reservationId = generateReservationId()
-      createReservation({
+      await createReservation({
         id: reservationId,
         siteId: site.id,
         guestName,
@@ -127,7 +134,6 @@ export function CheckoutForm({ site, checkIn, checkOut }: CheckoutFormProps) {
         checkOut,
         totalPrice: pricing.total,
         nightlyBreakdown: pricing.nights,
-        status: "confirmed",
       })
 
       router.push(`/confirmation/${reservationId}`)
@@ -137,7 +143,18 @@ export function CheckoutForm({ site, checkIn, checkOut }: CheckoutFormProps) {
     }
   }
 
-  if (!available) {
+  if (checkingAvailability) {
+    return (
+      <Card className="mx-auto max-w-xl">
+        <CardContent className="flex flex-col items-center gap-4 py-12 text-center">
+          <Loader2 className="h-12 w-12 animate-spin text-primary" />
+          <p className="text-muted-foreground">Checking availability...</p>
+        </CardContent>
+      </Card>
+    )
+  }
+
+  if (available === false) {
     return (
       <Card className="mx-auto max-w-xl border-destructive/30">
         <CardContent className="flex flex-col items-center gap-4 py-12 text-center">

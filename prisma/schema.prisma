@@ -1,0 +1,53 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Campsite {
+  id           String        @id
+  name         String
+  loop         String
+  type         String        // rustic, 30amp, 50amp
+  parking      String        // back-in, pull-through
+  power        String        // regular, 30-amp, 50-amp
+  water        String        // pipe, none
+  sewer        String        // hookup, none
+  mapRow       Int
+  mapCol       Int
+  available    Boolean       @default(true)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  reservations Reservation[]
+
+  @@index([loop])
+  @@index([type])
+}
+
+model Reservation {
+  id               String   @id
+  siteId           String
+  guestName        String
+  guestEmail       String
+  guestPhone       String
+  checkIn          String   // ISO date string
+  checkOut         String   // ISO date string
+  totalPrice       Float
+  nightlyBreakdown String   // JSON string of NightlyPrice[]
+  status           String   @default("confirmed") // confirmed, cancelled
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  site Campsite @relation(fields: [siteId], references: [id])
+
+  @@index([siteId])
+  @@index([checkIn])
+  @@index([checkOut])
+  @@index([status])
+}

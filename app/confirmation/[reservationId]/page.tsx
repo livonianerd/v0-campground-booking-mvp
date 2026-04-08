@@ -6,8 +6,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
-import { getReservation } from "@/lib/reservations"
-import { getCampsite } from "@/lib/data"
+import { getReservation } from "@/lib/actions/reservations"
+import { getCampsite } from "@/lib/actions/campsites"
+import { toCampsiteType } from "@/lib/campsite-helpers"
 import { formatCurrency } from "@/lib/pricing"
 import { format, parseISO, differenceInDays } from "date-fns"
 import { CheckCircle2, MapPin, Calendar, User, Mail, Phone, ArrowRight } from "lucide-react"
@@ -30,13 +31,14 @@ export default async function ConfirmationPage({
   params: Promise<{ reservationId: string }>
 }) {
   const { reservationId } = await params
-  const reservation = getReservation(reservationId)
+  const reservation = await getReservation(reservationId)
 
   if (!reservation) {
     notFound()
   }
 
-  const site = getCampsite(reservation.siteId)
+  const dbSite = await getCampsite(reservation.siteId)
+  const site = dbSite ? toCampsiteType(dbSite) : null
   const checkInDate = parseISO(reservation.checkIn)
   const checkOutDate = parseISO(reservation.checkOut)
   const nights = differenceInDays(checkOutDate, checkInDate)

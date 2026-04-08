@@ -8,5 +8,11 @@ instrumentation-client.ts
 # Common ignores
 node_modules/
 .next/
+.env
 .env*.local
 .DS_Store
+/lib/generated/prisma
+
+# Database
+prisma/dev.db
+prisma/dev.db-journal

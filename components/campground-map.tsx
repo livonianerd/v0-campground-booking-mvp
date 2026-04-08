@@ -1,9 +1,10 @@
 "use client"
 
-import { useState, useMemo } from "react"
+import { useState, useMemo, useEffect } from "react"
 import Link from "next/link"
-import { campsites, LOOPS } from "@/lib/data"
-import { isSiteAvailable } from "@/lib/reservations"
+import { LOOPS } from "@/lib/data"
+import { getCampsites } from "@/lib/actions/campsites"
+import { isSiteAvailable } from "@/lib/actions/reservations"
 import type { SiteType, ParkingType, Campsite } from "@/lib/types"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -110,6 +111,8 @@ function SiteTile({ site, available, selected, onClick }: SiteTileProps) {
 }
 
 export function CampgroundMap() {
+  const [campsites, setCampsites] = useState<Campsite[]>([])
+  const [loading, setLoading] = useState(true)
   const [dateRange, setDateRange] = useState<DateRange | undefined>({
     from: addDays(new Date(), 7),
     to: addDays(new Date(), 10),
@@ -120,6 +123,48 @@ export function CampgroundMap() {
   const [filterWater, setFilterWater] = useState(false)
   const [filterSewer, setFilterSewer] = useState(false)
   const [filtersOpen, setFiltersOpen] = useState(false)
+  const [availability, setAvailability] = useState<Record<string, boolean>>({})
+
+  // Load campsites on mount
+  useEffect(() => {
+    async function loadCampsites() {
+      const dbSites = await getCampsites()
+      const sites = dbSites.map(s => ({
+        id: s.id,
+        name: s.name,
+        loop: s.loop,
+        type: s.type as SiteType,
+        parking: s.parking as ParkingType,
+        power: s.power as 'regular' | '30-amp' | '50-amp',
+        water: s.water as 'pipe' | 'none',
+        sewer: s.sewer as 'hookup' | 'none',
+        mapPosition: { row: s.mapRow, col: s.mapCol }
+      }))
+      setCampsites(sites)
+      setLoading(false)
+    }
+    loadCampsites()
+  }, [])
+
+  // Check availability when dates or campsites change
+  useEffect(() => {
+    async function checkAvailability() {
+      if (campsites.length === 0) return
+
+      const map: Record<string, boolean> = {}
+      if (dateRange?.from && dateRange?.to) {
+        for (const site of campsites) {
+          map[site.id] = await isSiteAvailable(site.id, dateRange.from, dateRange.to)
+        }
+      } else {
+        for (const site of campsites) {
+          map[site.id] = true
+        }
+      }
+      setAvailability(map)
+    }
+    checkAvailability()
+  }, [dateRange, campsites])
 
   const filteredSites = useMemo(() => {
     return campsites.filter((site) => {
@@ -129,21 +174,7 @@ export function CampgroundMap() {
       if (filterSewer && site.sewer !== "hookup") return false
       return true
     })
-  }, [filterTypes, filterParking, filterWater, filterSewer])
-
-  const availability = useMemo(() => {
-    const map: Record<string, boolean> = {}
-    if (dateRange?.from && dateRange?.to) {
-      for (const site of campsites) {
-        map[site.id] = isSiteAvailable(site.id, dateRange.from, dateRange.to)
-      }
-    } else {
-      for (const site of campsites) {
-        map[site.id] = true
-      }
-    }
-    return map
-  }, [dateRange])
+  }, [campsites, filterTypes, filterParking, filterWater, filterSewer])
 
   const toggleType = (type: SiteType) => {
     setFilterTypes((prev) =>
@@ -166,6 +197,17 @@ export function CampgroundMap() {
 
   const activeFilterCount =
     filterTypes.length + filterParking.length + (filterWater ? 1 : 0) + (filterSewer ? 1 : 0)
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center py-12">
+        <div className="text-center">
+          <div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full mx-auto mb-4"></div>
+          <p className="text-muted-foreground">Loading campsites...</p>
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="flex flex-col gap-6">
